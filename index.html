@@ -1,17 +1,32 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="TLDR - The greatest URL shortener ever">
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="TLDR - The greatest URL shortener ever" />
     <title>TLDR - URL Shortener</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&display=swap" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-GLhlTQ8iRABdZLl6O3oVMWSktQOp6b7In1Zl3/Jr59b6EGGoI1aFkw7cmDA6j6gD" crossorigin="anonymous">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;900&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0-alpha1/dist/css/bootstrap.min.css"
+      rel="stylesheet"
+      integrity="sha384-GLhlTQ8iRABdZLl6O3oVMWSktQOp6b7In1Zl3/Jr59b6EGGoI1aFkw7cmDA6j6gD"
+      crossorigin="anonymous"
+    />
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+      rel="stylesheet"
+    />
     <style>
-      *, *::before, *::after { box-sizing: border-box; }
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+      }
 
       body {
         font-family: 'Inter', sans-serif;
@@ -51,8 +66,12 @@
         animation-direction: alternate-reverse;
       }
       @keyframes drift {
-        from { transform: translate(0, 0); }
-        to   { transform: translate(40px, 30px); }
+        from {
+          transform: translate(0, 0);
+        }
+        to {
+          transform: translate(40px, 30px);
+        }
       }
 
       .main-card {
@@ -106,7 +125,9 @@
         font-family: 'Inter', sans-serif;
         font-size: 0.95rem;
         padding: 0.85rem 1.1rem;
-        transition: border-color 0.2s, box-shadow 0.2s;
+        transition:
+          border-color 0.2s,
+          box-shadow 0.2s;
         outline: none;
       }
       .url-input::placeholder {
@@ -114,7 +135,9 @@
       }
       .url-input:focus {
         border-color: rgba(108, 99, 255, 0.6);
-        box-shadow: 0 0 0 3px rgba(108, 99, 255, 0.2), 0 0 20px rgba(108, 99, 255, 0.1);
+        box-shadow:
+          0 0 0 3px rgba(108, 99, 255, 0.2),
+          0 0 20px rgba(108, 99, 255, 0.1);
         background: rgba(255, 255, 255, 0.08);
       }
       .url-input.is-invalid {
@@ -146,7 +169,10 @@
         padding: 0.85rem 1.5rem;
         margin-top: 0.75rem;
         cursor: pointer;
-        transition: transform 0.15s, box-shadow 0.15s, opacity 0.15s;
+        transition:
+          transform 0.15s,
+          box-shadow 0.15s,
+          opacity 0.15s;
         box-shadow: 0 4px 20px rgba(108, 99, 255, 0.35);
       }
       .btn-shorten:hover {
@@ -172,8 +198,14 @@
         display: block;
       }
       @keyframes fadeUp {
-        from { opacity: 0; transform: translateY(12px); }
-        to   { opacity: 1; transform: translateY(0); }
+        from {
+          opacity: 0;
+          transform: translateY(12px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
       }
 
       .result-label {
@@ -228,7 +260,9 @@
         padding: 0.35rem 0.75rem;
         white-space: nowrap;
         cursor: pointer;
-        transition: background 0.15s, color 0.15s;
+        transition:
+          background 0.15s,
+          color 0.15s;
         display: flex;
         align-items: center;
         gap: 0.35rem;
@@ -246,80 +280,80 @@
     </style>
     <script type="text/javascript">
       const shorten = async () => {
-        const input = document.getElementById("urlInput");
-        const button = document.getElementById("submitButton");
+        const input = document.getElementById('urlInput');
+        const button = document.getElementById('submitButton');
         if (button.disabled) return;
         clearError();
-        document.getElementById("resultCard").classList.remove("visible");
+        document.getElementById('resultCard').classList.remove('visible');
         const url = input.value;
-        const invalid = "Enter an HTTP or HTTPS URL up to 2048 characters.";
+        const invalid = 'Enter an HTTP or HTTPS URL up to 2048 characters.';
         if (!URL.canParse(url) || url.length > 2048) return displayError(invalid);
         const parsed = new URL(url);
-        if (!["http:", "https:"].includes(parsed.protocol) || parsed.href.length > 2048) {
+        if (!['http:', 'https:'].includes(parsed.protocol) || parsed.href.length > 2048) {
           return displayError(invalid);
         }
 
         button.disabled = true;
         try {
-          const response = await fetch("/api/shorten", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
+          const response = await fetch('/api/shorten', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ origUrl: url })
           });
           if (response.status === 400) return displayError(invalid);
-          if (response.status === 429) return displayError("Too many requests. Try again later.");
+          if (response.status === 429) return displayError('Too many requests. Try again later.');
           const data = await response.json().catch(() => null);
           if (!response.ok || !data?.id || !data.url) {
-            return displayError("Could not shorten the URL. Try again later.");
+            return displayError('Could not shorten the URL. Try again later.');
           }
           displayResults(data);
         } catch {
-          displayError("Network error. Check your connection and try again.");
+          displayError('Network error. Check your connection and try again.');
         } finally {
           button.disabled = false;
         }
       };
 
-      const displayResults = (json) => {
+      const displayResults = json => {
         clearError();
 
-        document.getElementById("copyHelp").textContent = "";
+        document.getElementById('copyHelp').textContent = '';
         const shortUrl = `${location.origin}/${json.id}`;
 
-        document.getElementById("urlInput").value = "";
-        document.getElementById("originalLink").textContent = json.url;
+        document.getElementById('urlInput').value = '';
+        document.getElementById('originalLink').textContent = json.url;
 
-        const shortLinkEl = document.getElementById("shortLink");
+        const shortLinkEl = document.getElementById('shortLink');
         shortLinkEl.href = shortUrl;
         shortLinkEl.textContent = shortUrl;
 
-        const resultCard = document.getElementById("resultCard");
-        resultCard.classList.remove("visible");
+        const resultCard = document.getElementById('resultCard');
+        resultCard.classList.remove('visible');
         // Force reflow to restart animation
         void resultCard.offsetWidth;
-        resultCard.classList.add("visible");
+        resultCard.classList.add('visible');
       };
 
       const clearError = () => {
-        document.getElementById("urlInput").classList.remove("is-invalid");
-        document.getElementById("urlValidationFeedback").classList.remove("visible");
+        document.getElementById('urlInput').classList.remove('is-invalid');
+        document.getElementById('urlValidationFeedback').classList.remove('visible');
       };
 
-      const displayError = (message) => {
-        document.getElementById("urlValidationFeedback").textContent = message;
-        document.getElementById("urlInput").classList.add("is-invalid");
-        document.getElementById("urlValidationFeedback").classList.add("visible");
+      const displayError = message => {
+        document.getElementById('urlValidationFeedback').textContent = message;
+        document.getElementById('urlInput').classList.add('is-invalid');
+        document.getElementById('urlValidationFeedback').classList.add('visible');
       };
 
       const copyToClipboard = async () => {
-        const link = document.getElementById("shortLink");
-        const help = document.getElementById("copyHelp");
+        const link = document.getElementById('shortLink');
+        const help = document.getElementById('copyHelp');
         try {
           await navigator.clipboard.writeText(link.href);
-          help.textContent = "Copied!";
+          help.textContent = 'Copied!';
         } catch {
           window.getSelection().selectAllChildren(link);
-          help.textContent = "Copy the selected link manually (Ctrl+C or Command+C).";
+          help.textContent = 'Copy the selected link manually (Ctrl+C or Command+C).';
         }
       };
     </script>
@@ -332,7 +366,13 @@
         <p class="tagline">Paste a long URL. Get something shorter.</p>
       </div>
 
-      <form onsubmit="event.preventDefault(); shorten()" novalidate>
+      <form
+        onsubmit="
+          event.preventDefault();
+          shorten();
+        "
+        novalidate
+      >
         <div class="input-group-custom">
           <input
             type="url"
@@ -341,21 +381,19 @@
             aria-label="URL to be shortened"
             id="urlInput"
             required
-          >
+          />
           <div role="alert" id="urlValidationFeedback" class="error-msg">
             Please enter a valid URL (include https://)
           </div>
         </div>
 
-        <button type="submit" class="btn-shorten" id="submitButton">
-          TLDRize &rarr;
-        </button>
+        <button type="submit" class="btn-shorten" id="submitButton">TLDRize &rarr;</button>
       </form>
 
       <div id="resultCard" class="result-card">
         <div class="result-label">Original</div>
         <div class="result-original" id="originalLink"></div>
-        <hr class="result-divider">
+        <hr class="result-divider" />
         <div class="result-label">Short link</div>
         <div class="result-short-row">
           <a href="#" class="result-short-link" id="shortLink" target="_blank" rel="noopener"></a>

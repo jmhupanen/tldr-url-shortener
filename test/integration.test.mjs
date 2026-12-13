@@ -24,11 +24,11 @@ async function serve(t, options = {}) {
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
-  return 'http://127.0.0.1:' + server.address().port;
+  return `http://127.0.0.1:${server.address().port}`;
 }
 
 async function shorten(base, origUrl, status = 200) {
-  const response = await fetch(base + '/api/shorten', {
+  const response = await fetch(`${base}/api/shorten`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ origUrl })
@@ -38,7 +38,7 @@ async function shorten(base, origUrl, status = 200) {
 }
 
 async function redirect(base, id, destination) {
-  const response = await fetch(base + '/' + id, { redirect: 'manual' });
+  const response = await fetch(`${base}/${id}`, { redirect: 'manual' });
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('location'), destination);
   await response.text();
@@ -51,16 +51,21 @@ test('full indexes protect existing links alongside previous partial indexes', a
   const legacy = { id: 'old01', url: 'https://example.com/old' };
   await links.insertOne({ ...legacy });
   for (const field of ['id', 'url']) {
-    await links.createIndex({ [field]: 1 }, {
-      name: `unique_new_${field}`,
-      unique: true,
-      partialFilterExpression: { indexed: true }
-    });
+    await links.createIndex(
+      { [field]: 1 },
+      {
+        name: `unique_new_${field}`,
+        unique: true,
+        partialFilterExpression: { indexed: true }
+      }
+    );
   }
 
   const model = connection.model('Url', Url.schema);
   await model.init();
-  await assert.rejects(links.insertOne({ ...legacy, url: 'https://example.org/' }), { code: 11000 });
+  await assert.rejects(links.insertOne({ ...legacy, url: 'https://example.org/' }), {
+    code: 11000
+  });
   await assert.rejects(links.insertOne({ ...legacy, id: 'new01' }), { code: 11000 });
   assert.deepEqual(await links.findOne({}, { projection: { _id: 0 } }), legacy);
 });
@@ -68,6 +73,9 @@ test('full indexes protect existing links alongside previous partial indexes', a
 test('creation normalizes URLs, returns only public fields and reuses the ID', async t => {
   const base = await serve(t);
   const link = await shorten(base, 'https://example.com');
+  const stored = await Url.collection.findOne({ id: link.id });
+  assert.ok(stored.date instanceof Date);
+  assert.equal(stored.clicks, 0);
   assert.match(link.id, /^[\w-]{5}$/);
   assert.deepEqual(link, { id: link.id, url: 'https://example.com/' });
   assert.deepEqual(await shorten(base, link.url), link);
@@ -78,8 +86,20 @@ test('rejects invalid input and enforces the raw and normalized length limit', a
   const base = await serve(t);
   const limit = 'http://example.com/'.padEnd(2048, 'a');
   assert.equal((await shorten(base, limit)).url, limit);
-  for (const value of [undefined, null, false, 1, {}, ['https://example.com'], '',
-    'invalid', 'ftp://example.com', 'javascript:void(0)', limit + 'a', limit.slice(0, -1) + 'é']) {
+  for (const value of [
+    undefined,
+    null,
+    false,
+    1,
+    {},
+    ['https://example.com'],
+    '',
+    'invalid',
+    'ftp://example.com',
+    'javascript:void(0)',
+    `${limit}a`,
+    `${limit.slice(0, -1)}é`
+  ]) {
     assert.equal(await shorten(base, value, 400), 'Provided URL is invalid');
   }
 });
@@ -109,13 +129,47 @@ test('different URLs competing for one ID both remain reachable', async t => {
 test('concurrent submissions store a single normalized link', async t => {
   const base = await serve(t);
   const url = 'https://example.org/';
-  const links = await Promise.all(Array.from({ length: 12 }, (_, i) =>
-    shorten(base, i % 2 ? url : 'https://example.org')));
+  const links = await Promise.all(
+    Array.from({ length: 12 }, (_, i) => shorten(base, i % 2 ? url : 'https://example.org'))
+  );
   assert.equal(new Set(links.map(link => link.id)).size, 1);
   assert.equal(await Url.countDocuments({ url }), 1);
 });
 
+test('counts concurrent cached redirects and preserves legacy timestamps', async t => {
+  const base = await serve(t);
+  const id = 'old02';
+  const url = 'https://example.com/clicks';
+  const date = '1700000000000';
+  await Url.collection.insertOne({ id, url, date });
+  assert.equal((await Url.findOne({ id })).date.getTime(), Number(date));
+  await redirect(base, id, url);
+  const lookup = t.mock.method(Url, 'findOne');
+  await Promise.all(Array.from({ length: 10 }, () => redirect(base, id, url)));
+  await fetch(`${base}/${id}`, { method: 'HEAD', redirect: 'manual' });
+  assert.equal(lookup.mock.callCount(), 0);
+  const stored = await Url.collection.findOne({ id });
+  assert.equal(stored.clicks, 11);
+  assert.equal(stored.date, date);
+});
+
+test('rejects malformed shortcut configuration at startup', () => {
+  for (const shortcuts of ['{', 'null', '{}', '{"youtube":{"keywords":{}}}']) {
+    assert.throws(() => createApp({ shortcuts }), /CUSTOM_KEYWORDS/);
+  }
+  for (const entry of [
+    null,
+    {},
+    { name: ' ', channelId: 'abc' },
+    { name: 'latest', channelId: 5 }
+  ]) {
+    const shortcuts = JSON.stringify({ youtube: { keywords: [entry] } });
+    assert.throws(() => createApp({ shortcuts }), /CUSTOM_KEYWORDS/);
+  }
+});
+
 test('YouTube shortcuts retry empty results and cache successful videos', async t => {
+  const updates = t.mock.method(Url, 'updateOne');
   const items = [[], [{ id: {} }], [{ id: { videoId: 'example' } }]];
   const list = t.mock.fn(async params => {
     assert.equal(params.channelId, 'channel');
@@ -123,13 +177,16 @@ test('YouTube shortcuts retry empty results and cache successful videos', async 
     return { data: { items: items.shift() } };
   });
   const base = await serve(t, {
-    shortcuts: JSON.stringify({ youtube: { keywords: [{ name: 'latest', channelId: 'channel' }] } }),
+    shortcuts: JSON.stringify({
+      youtube: { keywords: [{ name: 'latest', channelId: 'channel' }] }
+    }),
     youtube: { search: { list } }
   });
   await redirect(base, 'latest', '/');
   await redirect(base, 'latest', '/');
   await redirect(base, 'latest', 'https://www.youtube.com/watch?v=example');
   await redirect(base, 'latest', 'https://www.youtube.com/watch?v=example');
+  assert.equal(updates.mock.callCount(), 0);
   assert.equal(list.mock.callCount(), 3);
 });
 
@@ -153,7 +210,7 @@ test('browser shortens, copies, opens, offers manual copy and recovers from erro
   await input.press('Enter');
   await link.waitFor();
   const short = await link.innerText();
-  assert.ok(short.startsWith(base + '/'));
+  assert.ok(short.startsWith(`${base}/`));
   await copy.click();
   await page.getByText('Copied!').waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), short);
@@ -163,7 +220,7 @@ test('browser shortens, copies, opens, offers manual copy and recovers from erro
     const response = await route.fetch({ maxRedirects: 0 });
     await route.fulfill({
       contentType: 'text/plain',
-      body: response.status() + ' ' + response.headers().location
+      body: `${response.status()} ${response.headers().location}`
     });
   });
   const popup = page.waitForEvent('popup');
@@ -174,7 +231,9 @@ test('browser shortens, copies, opens, offers manual copy and recovers from erro
   await destination.close();
 
   await page.evaluate(() => {
-    navigator.clipboard.writeText = async () => { throw new Error('Denied'); };
+    navigator.clipboard.writeText = async () => {
+      throw new Error('Denied');
+    };
   });
   await copy.click();
   await page.getByText(/Copy the selected link/).waitFor();
@@ -190,10 +249,16 @@ test('browser shortens, copies, opens, offers manual copy and recovers from erro
   await page.getByText(/Enter an HTTP/).waitFor();
   assert.equal(await link.isVisible(), false);
   await input.fill('https://example.com');
-  for (const [status, message] of [[503, /Could not shorten/], [429, /Too many/], [0, /Network error/]]) {
-    await page.route('**/api/shorten', route => status
-      ? route.fulfill({ status, body: 'Unavailable' })
-      : route.abort(), { times: 1 });
+  for (const [status, message] of [
+    [503, /Could not shorten/],
+    [429, /Too many/],
+    [0, /Network error/]
+  ]) {
+    await page.route(
+      '**/api/shorten',
+      route => (status ? route.fulfill({ status, body: 'Unavailable' }) : route.abort()),
+      { times: 1 }
+    );
     await input.press('Enter');
     await page.getByText(message).waitFor();
     assert.equal(await link.isVisible(), false);

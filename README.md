@@ -22,6 +22,10 @@ PORT=3333
 
 Run `npm run dev` for automatic restarts or `npm start` to run once. Wait for `Connected to database`, then open [localhost:3333](http://localhost:3333). Paste a full URL including `https://`, shorten it, and open the resulting link.
 
+## Development checks
+
+Run `npm run lint` for Biome checks and `npm run format:check` to check formatting. Use `npm run format` to apply Prettier to the server, tests and web page.
+
 ## Tests
 
 After `npm ci`, install the Playwright browser and run the integration suite.
@@ -71,11 +75,15 @@ CUSTOM_KEYWORDS='{"youtube":{"keywords":[{"name":"latest","channelId":"YOUR_CHAN
 YOUTUBE_API_KEY=YOUR_API_KEY
 ```
 
+Each entry requires non-empty strings for `name` and `channelId`. Invalid JSON or a malformed configuration stops startup before the server listens.
+
 Restart the server after editing `.env`. Add more objects to the array for additional shortcuts. Choose names longer than five characters to avoid shadowing generated IDs.
 
 ## Storage and privacy
 
-The server waits for MongoDB to build unique indexes on `id` and `url` across the entire collection before listening. The app normalizes URLs before storing them, retries ID collisions and returns the existing link when concurrent requests submit the same URL. Existing documents and short links stay unchanged. If an index build finds duplicates, startup fails without deleting records.
+The server waits for MongoDB to build unique indexes on `id` and `url` across the entire collection before listening. The app normalizes URLs before storing them, retries ID collisions and returns the existing link when concurrent requests submit the same URL. New links store their creation date as a MongoDB date. Mongoose reads legacy millisecond strings as dates without rewriting them. If an index build finds duplicates, startup fails without deleting records.
+
+Each GET redirect to a stored link increments its `clicks` counter, including cached redirects and automated requests. HEAD requests, unknown IDs and YouTube shortcuts do not count. A failed counter write is logged and the redirect still proceeds. Counts stay private.
 
 The database stores full destination URLs. Anyone with a short link can see its destination. The app no longer logs submitted URLs or sends IPs to a geolocation service. Existing city data stays in MongoDB and is omitted from API responses. On Fly.io (`FLY_APP_NAME` set), Express trusts one proxy hop.
 
