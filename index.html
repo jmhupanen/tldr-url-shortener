@@ -245,60 +245,45 @@
       }
     </style>
     <script type="text/javascript">
-      window.onload = () => {
-        const input = document.getElementById("urlInput");
-        input.addEventListener("keypress", (e) => {
-          if (e.key === "Enter") {
-            document.getElementById("submitButton").click();
-          }
-        });
-      };
-
       const shorten = async () => {
-        const url = document.getElementById("urlInput").value;
-        const validUrl = validateUrl(url);
-        if (validUrl) {
-          await fetch(location.origin + '/api/shorten', {
-            method: 'POST',
-            headers: {
-              'Accept': 'application/json',
-              'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({ "origUrl": url })
-          })
-          .then((response) => {
-            return new Promise((resolve) => response.json()
-              .then((json) => resolve({
-                status: response.status,
-                ok: response.ok,
-                json,
-              })));
-          })
-          .then(({ status, json, ok }) => {
-            console.log("Status: " + status + ", Response: " + JSON.stringify(json));
-            if (ok) {
-              displayResults(json);
-            } else {
-              displayError();
-            }
-          });
-        } else {
-          displayError();
+        const input = document.getElementById("urlInput");
+        const button = document.getElementById("submitButton");
+        if (button.disabled) return;
+        clearError();
+        document.getElementById("resultCard").classList.remove("visible");
+        const url = input.value;
+        const invalid = "Enter an HTTP or HTTPS URL up to 2048 characters.";
+        if (!URL.canParse(url) || url.length > 2048) return displayError(invalid);
+        const parsed = new URL(url);
+        if (!["http:", "https:"].includes(parsed.protocol) || parsed.href.length > 2048) {
+          return displayError(invalid);
         }
-      };
 
-      const validateUrl = (urlString) => {
+        button.disabled = true;
         try {
-          const url = new URL(urlString);
-          return url.href;
-        } catch (err) {
-          return null;
+          const response = await fetch("/api/shorten", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ origUrl: url })
+          });
+          if (response.status === 400) return displayError(invalid);
+          if (response.status === 429) return displayError("Too many requests. Try again later.");
+          const data = await response.json().catch(() => null);
+          if (!response.ok || !data?.id || !data.url) {
+            return displayError("Could not shorten the URL. Try again later.");
+          }
+          displayResults(data);
+        } catch {
+          displayError("Network error. Check your connection and try again.");
+        } finally {
+          button.disabled = false;
         }
       };
 
       const displayResults = (json) => {
         clearError();
 
+        document.getElementById("copyHelp").textContent = "";
         const shortUrl = `${location.origin}/${json.id}`;
 
         document.getElementById("urlInput").value = "";
@@ -320,22 +305,22 @@
         document.getElementById("urlValidationFeedback").classList.remove("visible");
       };
 
-      const displayError = () => {
+      const displayError = (message) => {
+        document.getElementById("urlValidationFeedback").textContent = message;
         document.getElementById("urlInput").classList.add("is-invalid");
         document.getElementById("urlValidationFeedback").classList.add("visible");
       };
 
-      const copyToClipboard = () => {
-        const shortUrl = document.getElementById("shortLink").href;
-        navigator.clipboard.writeText(shortUrl).then(() => {
-          const btn = document.getElementById("copyButton");
-          btn.classList.add("copied");
-          btn.innerHTML = '<i class="bi bi-check-lg"></i> Copied!';
-          setTimeout(() => {
-            btn.classList.remove("copied");
-            btn.innerHTML = '<i class="bi bi-clipboard2"></i> Copy';
-          }, 2000);
-        });
+      const copyToClipboard = async () => {
+        const link = document.getElementById("shortLink");
+        const help = document.getElementById("copyHelp");
+        try {
+          await navigator.clipboard.writeText(link.href);
+          help.textContent = "Copied!";
+        } catch {
+          window.getSelection().selectAllChildren(link);
+          help.textContent = "Copy the selected link manually (Ctrl+C or Command+C).";
+        }
       };
     </script>
   </head>
@@ -347,23 +332,25 @@
         <p class="tagline">Paste a long URL. Get something shorter.</p>
       </div>
 
-      <div class="input-group-custom">
-        <input
-          type="url"
-          class="url-input"
-          placeholder="https://example.com/very/long/url"
-          aria-label="URL to be shortened"
-          id="urlInput"
-          required
-        >
-        <div id="urlValidationFeedback" class="error-msg">
-          Please enter a valid URL (include https://)
+      <form onsubmit="event.preventDefault(); shorten()" novalidate>
+        <div class="input-group-custom">
+          <input
+            type="url"
+            class="url-input"
+            placeholder="https://example.com/very/long/url"
+            aria-label="URL to be shortened"
+            id="urlInput"
+            required
+          >
+          <div role="alert" id="urlValidationFeedback" class="error-msg">
+            Please enter a valid URL (include https://)
+          </div>
         </div>
-      </div>
 
-      <button type="button" class="btn-shorten" id="submitButton" onclick="shorten()">
-        TLDRize &rarr;
-      </button>
+        <button type="submit" class="btn-shorten" id="submitButton">
+          TLDRize &rarr;
+        </button>
+      </form>
 
       <div id="resultCard" class="result-card">
         <div class="result-label">Original</div>
@@ -376,6 +363,7 @@
             <i class="bi bi-clipboard2"></i> Copy
           </button>
         </div>
+        <div id="copyHelp" role="status"></div>
       </div>
     </div>
   </body>

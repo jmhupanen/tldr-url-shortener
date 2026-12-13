@@ -6,7 +6,7 @@ The Express server stores links in MongoDB. Optional YouTube shortcuts let a nam
 
 ## Run locally
 
-Use Node.js 24 (the Dockerfile default), npm, and a running MongoDB instance. From the repository root, install dependencies with `npm ci`.
+Use Node.js 24.2 or newer in the 24.x line (the Dockerfile default), npm, and a running MongoDB instance. From the repository root, install dependencies with `npm ci`.
 
 Create a `.env` file in the repository root. This example uses a local MongoDB database and disables YouTube shortcuts.
 
@@ -17,16 +17,29 @@ PORT=3333
 ```
 
 - Set `MONGO_URI` to your own connection string if MongoDB runs elsewhere.
-- Keep `CUSTOM_KEYWORDS` even with no shortcuts. The server parses it at startup and reads `youtube.keywords` on redirects.
+- Omit `CUSTOM_KEYWORDS` or leave it empty to disable shortcuts. When set, supply JSON with a `youtube.keywords` array.
 - `PORT` defaults to `3333`.
 
 Run `npm run dev` for automatic restarts or `npm start` to run once. Wait for `Connected to database`, then open [localhost:3333](http://localhost:3333). Paste a full URL including `https://`, shorten it, and open the resulting link.
+
+## Tests
+
+After `npm ci`, install the Playwright browser and run the integration suite.
+
+```sh
+npx playwright install chromium --only-shell
+npm test
+```
+
+On Linux, add `--with-deps` to the install command if browser libraries are missing. The first run downloads a MongoDB binary. Set `MONGOMS_SYSTEM_BINARY` to a local `mongod` executable to reuse an installed binary.
+
+The Node test runner starts a temporary MongoDB instance and local HTTP servers. It ignores the application's `.env` and uses a fake YouTube client. Chromium checks the clipboard, fallback selection, error recovery and the redirect returned when opening a short link. It stops at the redirect to avoid depending on the public destination.
 
 ## API
 
 ### Create or retrieve a link
 
-Send `POST /api/shorten` with an `origUrl` field. The server accepts JSON and URL-encoded form data.
+Send `POST /api/shorten` with an `origUrl` field. The server accepts JSON and URL-encoded form data. Supply a string with an HTTP or HTTPS URL. Both the input and the normalized URL must fit within 2,048 characters (UTF-16 code units).
 
 ```sh
 curl -X POST http://localhost:3333/api/shorten \
@@ -34,7 +47,7 @@ curl -X POST http://localhost:3333/api/shorten \
   -d '{"origUrl":"https://example.com"}'
 ```
 
-A successful request returns HTTP 200 and the stored document. The relevant fields look like this.
+A successful request returns HTTP 200 with only the link ID and normalized URL, including for duplicate submissions.
 
 ```json
 {
@@ -47,7 +60,7 @@ Append `/<id>` to the server origin to get the short link. An invalid URL return
 
 ### Follow a link
 
-`GET /:id` redirects to the matching YouTube shortcut first, then checks stored links if no shortcut matches. Unknown IDs redirect to `/`. Redirect responses can be cached for 10 minutes.
+`GET /:id` redirects to the matching YouTube shortcut first, then checks stored links if no shortcut matches. Unknown IDs and shortcuts without a video redirect to `/`. Only successful destinations are cached, for up to 10 minutes per server process.
 
 ## YouTube shortcuts
 
@@ -60,10 +73,14 @@ YOUTUBE_API_KEY=YOUR_API_KEY
 
 Restart the server after editing `.env`. Add more objects to the array for additional shortcuts. Choose names longer than five characters to avoid shadowing generated IDs.
 
-## Privacy and deployment
+## Storage and privacy
 
-The server logs submitted URLs. For new links it sends the requester IP address to `ip-api.com` over HTTP and stores the returned city or `Unknown` in `origin`. The API returns that field with the link document.
+The server waits for MongoDB to build unique indexes on `id` and `url` across the entire collection before listening. The app normalizes URLs before storing them, retries ID collisions and returns the existing link when concurrent requests submit the same URL. Existing documents and short links stay unchanged. If an index build finds duplicates, startup fails without deleting records.
 
-Pushes to `master` trigger the [Fly.io deployment workflow](.github/workflows/fly.yml). It uses the GitHub secret `FLY_API_TOKEN`. Configure the app's environment variables on Fly.io, where [fly.toml](fly.toml) sets the port to `8080`.
+The database stores full destination URLs. Anyone with a short link can see its destination. The app no longer logs submitted URLs or sends IPs to a geolocation service. Existing city data stays in MongoDB and is omitted from API responses. On Fly.io (`FLY_APP_NAME` set), Express trusts one proxy hop.
 
-Keep `.env` and `custom-keywords.json` out of Docker build contexts. Git ignores both files, but the current `.dockerignore` allows them and the Dockerfile copies the entire context.
+## Deployment
+
+`docker build -t tldr .` builds the Node 24 production image with `npm ci --omit=dev`. Supply configuration at runtime. The build context excludes `.env`, `.env.*` and `custom-keywords.json`.
+
+The [GitHub Actions workflow](.github/workflows/fly.yml) runs tests and builds the image on pull requests and pushes to `master`. Only a passing push to `master` can start the Fly.io deployment. Set the repository secret `FLY_API_TOKEN` for the deploy step. Configure `MONGO_URI` and any shortcut credentials as Fly secrets. [fly.toml](fly.toml) sets `PORT` to `8080`.

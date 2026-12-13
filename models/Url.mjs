@@ -3,11 +3,13 @@ import mongoose from 'mongoose';
 const UrlSchema = new mongoose.Schema({
   id: {
     type: String,
-    required: true
+    required: true,
+    unique: true
   },
   url: {
     type: String,
-    required: true
+    required: true,
+    unique: true
   },
   clicks: {
     type: Number,

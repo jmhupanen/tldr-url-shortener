@@ -1,5 +1,12 @@
-fly.toml
-Dockerfile
-.dockerignore
-node_modules
-.git
+**
+!package.json
+!package-lock.json
+!app.mjs
+!index.html
+!config/
+!models/
+!routes/
+!public/
+**/.env
+**/.env.*
+**/custom-keywords.json

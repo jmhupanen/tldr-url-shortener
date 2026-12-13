@@ -1,75 +1,43 @@
 import express from 'express';
-import got from 'got';
 import Url from '../models/Url.mjs';
 import { nanoid } from 'nanoid';
 
-const IP_LOCATION_API_URL = 'http://ip-api.com/json';
+function validateUrl(value) {
+  if (typeof value !== 'string' || value.length > 2048 || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (!['http:', 'https:'].includes(url.protocol) || url.href.length > 2048) return null;
+  return url.href;
+}
 
-const router = express.Router();
+async function findOrCreate(url, generateId) {
+  const existing = await Url.findOne({ url });
+  if (existing) return existing;
 
-
-const validateUrl = (urlString) => {
-  try {
-    const url = new URL(urlString);
-    return url.href;
-  } catch (err) {
-    return null;
-  }
-};
-
-const getOrigin = async (originIp) => {
-  let ip = originIp;
-  if (ip.substr(0, 7) == '::ffff:') {
-    ip = ip.substr(7);
-  }
-
-  try {
-		const res = await got
-			.get(`${IP_LOCATION_API_URL}/${ip}`)
-			.json();
-    if (res.status === 'success') {
-      return res.city;
-    } else {
-      return 'Unknown';
-    }
-	} catch (err) {
-		console.log(err);
-    return 'Unknown';
-	}
-};
-
-
-// The actual URL shortener
-router.post('/shorten', async (req, res) => {
-  const { origUrl } = req.body;
-  const url = validateUrl(origUrl);
-
-  if (url) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const id = generateId(5);
     try {
-      // Return existing if found. Otherwise, generate a new one
-      console.log(url);
-      const foundUrl = await Url.findOne({ url: url });
-      if (foundUrl) {
-        res.json(foundUrl);
-      } else {
-        // TODO: Check for duplicate id
-        const origin = await getOrigin(req.ip);
-        const newUrl = new Url({
-          id: nanoid(5),
-          url: url,
-          origin: origin
-        });
-        await newUrl.save();
-        console.log('New URL saved');
-        res.json(newUrl);
-      }
-    } catch (err) {
-      console.log(err);
-      res.status(500).send(err.message);
+      return await Url.create({ id, url });
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      const winner = await Url.findOne({ url });
+      if (winner) return winner;
     }
-  } else {
-    res.status(400).json('Provided URL is invalid');
   }
-});
+  throw new Error('ID retries exhausted');
+}
 
-export default router;
+export default function shortenRouter({ generateId = nanoid }) {
+  const router = express.Router();
+  router.post('/shorten', async (req, res) => {
+    const url = validateUrl(req.body?.origUrl);
+    if (!url) return res.status(400).json('Provided URL is invalid');
+
+    try {
+      const link = await findOrCreate(url, generateId);
+      res.json({ id: link.id, url: link.url });
+    } catch {
+      res.status(500).json('Unable to shorten URL');
+    }
+  });
+  return router;
+}
