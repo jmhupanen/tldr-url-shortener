@@ -104,6 +104,66 @@ test('rejects invalid input and enforces the raw and normalized length limit', a
   }
 });
 
+function setFlyApp(t, value) {
+  const previous = process.env.FLY_APP_NAME;
+  process.env.FLY_APP_NAME = value;
+  t.after(() => {
+    if (previous === undefined) delete process.env.FLY_APP_NAME;
+    else process.env.FLY_APP_NAME = previous;
+  });
+}
+
+test('local limits ignore proxy headers and keep redirects independent', async t => {
+  setFlyApp(t, '');
+  const base = await serve(t, { creationLimit: 1, redirectLimit: 1 });
+  const link = await shorten(base, 'https://example.com');
+  const response = await fetch(`${base}/api/shorten`, {
+    method: 'POST',
+    headers: { 'Fly-Client-IP': '192.0.2.1', 'X-Forwarded-For': '192.0.2.1' }
+  });
+  assert.equal(response.status, 429);
+  assert.ok(Number(response.headers.get('retry-after')) > 0);
+  assert.equal(await response.json(), 'Too many requests');
+  await redirect(base, link.id, link.url);
+  assert.equal((await fetch(`${base}/unused`, { method: 'HEAD' })).status, 429);
+  assert.equal((await fetch(base)).status, 200);
+});
+
+test('Fly limits follow the client header and ignore forwarded chains', async t => {
+  setFlyApp(t, 'test');
+  const base = await serve(t, { creationLimit: 1 });
+  async function submit(client, forwarded) {
+    const response = await fetch(`${base}/api/shorten`, {
+      method: 'POST',
+      headers: { 'Fly-Client-IP': client, 'X-Forwarded-For': forwarded }
+    });
+    return response.status;
+  }
+  assert.equal(await submit('192.0.2.1', '192.0.2.5'), 400);
+  assert.equal(await submit('192.0.2.2', '192.0.2.5'), 400);
+  assert.equal(await submit('192.0.2.1', '192.0.2.6'), 429);
+  assert.equal(await submit('invalid', '192.0.2.7'), 400);
+  assert.equal(await submit('invalid2', '192.0.2.8'), 429);
+});
+
+test('parser and database errors return generic JSON', async t => {
+  const base = await serve(t);
+  const malformed = await fetch(`${base}/api/shorten`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{"origUrl":'
+  });
+  assert.equal(malformed.status, 400);
+  assert.equal(await malformed.json(), 'Invalid request');
+  t.mock.method(Url, 'findOne', async () => {
+    throw new Error('private database details');
+  });
+  assert.equal(await shorten(base, 'https://example.com', 500), 'Unable to shorten URL');
+  const failure = await fetch(`${base}/error`);
+  assert.equal(failure.status, 500);
+  assert.equal(await failure.json(), 'Internal server error');
+});
+
 test('retries collisions with legacy IDs and never caches misses', async t => {
   const ids = ['aB3_x', 'next1'];
   const base = await serve(t, { generateId: () => ids.shift() });
@@ -244,9 +304,12 @@ test('browser shortens, copies, opens, offers manual copy and recovers from erro
   });
   await copy.click();
   await page.getByText(/Copy the selected link/).waitFor();
-  await input.fill('ftp://example.com');
-  await input.press('Enter');
-  await page.getByText(/Enter an HTTP/).waitFor();
+  const limit = 'https://example.com/'.padEnd(2048, 'a');
+  for (const invalid of ['ftp://example.com', `${limit}a`, `${limit.slice(0, -1)}\u00e9`]) {
+    await input.fill(invalid);
+    await input.press('Enter');
+    await page.getByText(/Enter an HTTP/).waitFor();
+  }
   assert.equal(await link.isVisible(), false);
   await input.fill('https://example.com');
   for (const [status, message] of [

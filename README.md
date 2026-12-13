@@ -62,6 +62,10 @@ A successful request returns HTTP 200 with only the link ID and normalized URL, 
 
 Append `/<id>` to the server origin to get the short link. An invalid URL returns HTTP 400 with the JSON string `"Provided URL is invalid"`.
 
+### Request limits
+
+Each client can make 30 creation requests per minute, including invalid and duplicate submissions. Redirects (GET and HEAD) have a separate allowance of 300 requests per minute, including misses. Exceeding either limit returns HTTP 429 with a Retry-After header and the JSON string `"Too many requests"` for requests that accept a body. Counters live in memory per server process and reset on restart. IPv6 addresses share a limit within a /56 subnet.
+
 ### Follow a link
 
 `GET /:id` redirects to the matching YouTube shortcut first, then checks stored links if no shortcut matches. Unknown IDs and shortcuts without a video redirect to `/`. Only successful destinations are cached, for up to 10 minutes per server process.
@@ -85,7 +89,7 @@ The server waits for MongoDB to build unique indexes on `id` and `url` across th
 
 Each GET redirect to a stored link increments its `clicks` counter, including cached redirects and automated requests. HEAD requests, unknown IDs and YouTube shortcuts do not count. A failed counter write is logged and the redirect still proceeds. Counts stay private.
 
-The database stores full destination URLs. Anyone with a short link can see its destination. The app no longer logs submitted URLs or sends IPs to a geolocation service. Existing city data stays in MongoDB and is omitted from API responses. On Fly.io (`FLY_APP_NAME` set), Express trusts one proxy hop.
+The database stores full destination URLs. Anyone with a short link can see its destination. The app no longer logs submitted URLs or sends IPs to a geolocation service. Existing city data stays in MongoDB and is omitted from API responses. On Fly.io (`FLY_APP_NAME` set), Express trusts one proxy hop. Rate limits use the validated Fly-Client-IP header supplied by [Fly Proxy](https://fly.io/docs/networking/request-headers/). Keep the app behind Fly Proxy when this variable is set. Outside Fly or without a valid header, limits use the socket address.
 
 ## Deployment
 

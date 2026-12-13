@@ -27,6 +27,7 @@ function parseShortcuts(value) {
 }
 
 export default function indexRouter({
+  redirectLimiter,
   shortcuts = process.env.CUSTOM_KEYWORDS,
   youtube = google.youtube({ version: 'v3', auth: process.env.YOUTUBE_API_KEY })
 }) {
@@ -54,7 +55,7 @@ export default function indexRouter({
     res.sendFile(path.join(import.meta.dirname, '../index.html'));
   });
 
-  router.get('/:id', async (req, res) => {
+  router.get('/:id', redirectLimiter, async (req, res) => {
     const { id } = req.params;
     const cached = destinations.get(id);
     if (cached?.expires > Date.now()) return redirect(req, res, cached.url, cached.linkId);
