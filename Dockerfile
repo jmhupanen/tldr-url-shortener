@@ -1,6 +1,6 @@
 FROM debian:bookworm as builder
 
-ARG NODE_VERSION=20
+ARG NODE_VERSION=24
 
 RUN apt-get update; apt install -y curl
 RUN curl https://get.volta.sh | bash
