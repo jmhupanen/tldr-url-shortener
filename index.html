@@ -149,11 +149,10 @@
         color: #f87171;
         font-size: 0.82rem;
         margin-top: 0.4rem;
-        display: none;
         padding-left: 0.25rem;
       }
-      .error-msg.visible {
-        display: block;
+      .error-msg:empty {
+        margin-top: 0;
       }
 
       .btn-shorten {
@@ -175,7 +174,11 @@
           opacity 0.15s;
         box-shadow: 0 4px 20px rgba(108, 99, 255, 0.35);
       }
-      .btn-shorten:hover {
+      .btn-shorten:disabled {
+        cursor: wait;
+        opacity: 0.75;
+      }
+      .btn-shorten:hover:enabled {
         transform: translateY(-2px);
         box-shadow: 0 8px 30px rgba(108, 99, 255, 0.5);
         opacity: 0.92;
@@ -278,85 +281,6 @@
         color: #4ade80;
       }
     </style>
-    <script type="text/javascript">
-      const shorten = async () => {
-        const input = document.getElementById('urlInput');
-        const button = document.getElementById('submitButton');
-        if (button.disabled) return;
-        clearError();
-        document.getElementById('resultCard').classList.remove('visible');
-        const url = input.value;
-        const invalid = 'Enter an HTTP or HTTPS URL up to 2048 characters.';
-        if (!URL.canParse(url) || url.length > 2048) return displayError(invalid);
-        const parsed = new URL(url);
-        if (!['http:', 'https:'].includes(parsed.protocol) || parsed.href.length > 2048) {
-          return displayError(invalid);
-        }
-
-        button.disabled = true;
-        try {
-          const response = await fetch('/api/shorten', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ origUrl: url })
-          });
-          if (response.status === 400) return displayError(invalid);
-          if (response.status === 429) return displayError('Too many requests. Try again later.');
-          const data = await response.json().catch(() => null);
-          if (!response.ok || !data?.id || !data.url) {
-            return displayError('Could not shorten the URL. Try again later.');
-          }
-          displayResults(data);
-        } catch {
-          displayError('Network error. Check your connection and try again.');
-        } finally {
-          button.disabled = false;
-        }
-      };
-
-      const displayResults = json => {
-        clearError();
-
-        document.getElementById('copyHelp').textContent = '';
-        const shortUrl = `${location.origin}/${json.id}`;
-
-        document.getElementById('urlInput').value = '';
-        document.getElementById('originalLink').textContent = json.url;
-
-        const shortLinkEl = document.getElementById('shortLink');
-        shortLinkEl.href = shortUrl;
-        shortLinkEl.textContent = shortUrl;
-
-        const resultCard = document.getElementById('resultCard');
-        resultCard.classList.remove('visible');
-        // Force reflow to restart animation
-        void resultCard.offsetWidth;
-        resultCard.classList.add('visible');
-      };
-
-      const clearError = () => {
-        document.getElementById('urlInput').classList.remove('is-invalid');
-        document.getElementById('urlValidationFeedback').classList.remove('visible');
-      };
-
-      const displayError = message => {
-        document.getElementById('urlValidationFeedback').textContent = message;
-        document.getElementById('urlInput').classList.add('is-invalid');
-        document.getElementById('urlValidationFeedback').classList.add('visible');
-      };
-
-      const copyToClipboard = async () => {
-        const link = document.getElementById('shortLink');
-        const help = document.getElementById('copyHelp');
-        try {
-          await navigator.clipboard.writeText(link.href);
-          help.textContent = 'Copied!';
-        } catch {
-          window.getSelection().selectAllChildren(link);
-          help.textContent = 'Copy the selected link manually (Ctrl+C or Command+C).';
-        }
-      };
-    </script>
   </head>
 
   <body>
@@ -366,13 +290,7 @@
         <p class="tagline">Paste a long URL. Get something shorter.</p>
       </div>
 
-      <form
-        onsubmit="
-          event.preventDefault();
-          shorten();
-        "
-        novalidate
-      >
+      <form id="shortenForm" novalidate>
         <div class="input-group-custom">
           <input
             type="url"
@@ -380,16 +298,16 @@
             placeholder="https://example.com/very/long/url"
             aria-label="URL to be shortened"
             id="urlInput"
+            aria-describedby="urlValidationFeedback"
             required
           />
-          <div role="alert" id="urlValidationFeedback" class="error-msg">
-            Please enter a valid URL (include https://)
-          </div>
+          <div id="urlValidationFeedback" class="error-msg" aria-live="assertive"></div>
         </div>
 
         <button type="submit" class="btn-shorten" id="submitButton">TLDRize &rarr;</button>
       </form>
 
+      <div id="status" role="status" aria-live="polite" class="visually-hidden"></div>
       <div id="resultCard" class="result-card">
         <div class="result-label">Original</div>
         <div class="result-original" id="originalLink"></div>
@@ -397,12 +315,109 @@
         <div class="result-label">Short link</div>
         <div class="result-short-row">
           <a href="#" class="result-short-link" id="shortLink" target="_blank" rel="noopener"></a>
-          <button type="button" class="btn-copy" id="copyButton" onclick="copyToClipboard()">
+          <button type="button" class="btn-copy" id="copyButton">
             <i class="bi bi-clipboard2"></i> Copy
           </button>
         </div>
-        <div id="copyHelp" role="status"></div>
+        <div id="copyHelp" role="status" aria-live="polite"></div>
       </div>
     </div>
+    <script type="module">
+      const form = document.getElementById('shortenForm');
+      const input = document.getElementById('urlInput');
+      const button = document.getElementById('submitButton');
+      const buttonLabel = button.textContent;
+      const feedback = document.getElementById('urlValidationFeedback');
+      const status = document.getElementById('status');
+      const result = document.getElementById('resultCard');
+      const link = document.getElementById('shortLink');
+      const copyHelp = document.getElementById('copyHelp');
+      const invalid = 'Enter an HTTP or HTTPS URL up to 2048 characters.';
+      const serverError = 'Could not shorten the URL. Try again later.';
+
+      function clearError() {
+        input.removeAttribute('aria-invalid');
+        input.classList.remove('is-invalid');
+        feedback.textContent = '';
+      }
+
+      function showError(message) {
+        status.textContent = '';
+        feedback.textContent = message;
+        if (message === invalid) {
+          input.setAttribute('aria-invalid', 'true');
+          input.classList.add('is-invalid');
+        }
+      }
+
+      input.addEventListener('input', clearError);
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (button.disabled) return;
+        clearError();
+        result.classList.remove('visible');
+        copyHelp.textContent = '';
+        const url = input.value;
+        if (url.length > 2048 || !URL.canParse(url)) return showError(invalid);
+        const parsed = new URL(url);
+        if (!['http:', 'https:'].includes(parsed.protocol) || parsed.href.length > 2048) {
+          return showError(invalid);
+        }
+
+        input.readOnly = true;
+        button.disabled = true;
+        button.textContent = 'Shortening...';
+        status.textContent = button.textContent;
+        try {
+          const response = await fetch('/api/shorten', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ origUrl: url })
+          });
+          if (response.status === 400) return showError(invalid);
+          if (response.status === 429) return showError('Too many requests. Try again later.');
+          if (!response.ok) return showError(serverError);
+
+          const data = await response.json();
+          if (
+            typeof data?.id !== 'string' ||
+            !data.id ||
+            typeof data.url !== 'string' ||
+            !data.url
+          ) {
+            return showError(serverError);
+          }
+
+          input.value = '';
+          document.getElementById('originalLink').textContent = data.url;
+          link.href = `${location.origin}/${data.id}`;
+          link.textContent = link.href;
+          result.classList.add('visible');
+          status.textContent = `Short link ready. ${link.href}`;
+        } catch (error) {
+          showError(
+            error instanceof SyntaxError
+              ? serverError
+              : 'Network error. Check your connection and try again.'
+          );
+        } finally {
+          input.readOnly = false;
+          button.disabled = false;
+          button.textContent = buttonLabel;
+        }
+      });
+
+      document.getElementById('copyButton').addEventListener('click', async () => {
+        const shortUrl = link.href;
+        try {
+          await navigator.clipboard.writeText(shortUrl);
+          if (link.href === shortUrl) copyHelp.textContent = 'Copied!';
+        } catch {
+          if (link.href !== shortUrl || !result.classList.contains('visible')) return;
+          window.getSelection().selectAllChildren(link);
+          copyHelp.textContent = 'Copy the selected link manually (Ctrl+C or Command+C).';
+        }
+      });
+    </script>
   </body>
 </html>

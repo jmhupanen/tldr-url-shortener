@@ -266,10 +266,31 @@ test('browser shortens, copies, opens, offers manual copy and recovers from erro
   const input = page.locator('#urlInput');
   const link = page.locator('#shortLink');
   const copy = page.locator('#copyButton');
+  const submit = page.locator('#submitButton');
+  const liveStatus = page.locator('#status[aria-live="polite"]');
+  const feedback = page.locator('#urlValidationFeedback[aria-live="assertive"]');
+  const label = await submit.textContent();
+  const pending = Promise.withResolvers();
+  let requests = 0;
+  page.on('request', request => {
+    if (request.url() === `${base}/api/shorten`) requests++;
+  });
+  await page.route('**/api/shorten', route => pending.resolve(route), { times: 1 });
   await input.fill('https://example.com');
-  await input.press('Enter');
+  await submit.click();
+  const route = await pending.promise;
+  assert.equal(await submit.isDisabled(), true);
+  assert.equal(await input.isEditable(), false);
+  assert.match(await submit.textContent(), /Shortening/);
+  assert.match(await liveStatus.textContent(), /Shortening/);
+  await page.locator('form').evaluate(form => form.requestSubmit());
+  await route.continue();
   await link.waitFor();
+  assert.equal(requests, 1);
+  assert.equal(await submit.textContent(), label);
+  assert.equal(await input.isEditable(), true);
   const short = await link.innerText();
+  assert.ok((await liveStatus.textContent()).includes(short));
   assert.ok(short.startsWith(`${base}/`));
   await copy.click();
   await page.getByText('Copied!').waitFor();
@@ -313,6 +334,8 @@ test('browser shortens, copies, opens, offers manual copy and recovers from erro
   assert.equal(await link.isVisible(), false);
   await input.fill('https://example.com');
   for (const [status, message] of [
+    [200, /Could not shorten/],
+    [400, /Enter an HTTP/],
     [503, /Could not shorten/],
     [429, /Too many/],
     [0, /Network error/]
@@ -323,7 +346,11 @@ test('browser shortens, copies, opens, offers manual copy and recovers from erro
       { times: 1 }
     );
     await input.press('Enter');
-    await page.getByText(message).waitFor();
+    await feedback.filter({ hasText: message }).waitFor();
+    assert.equal(await input.getAttribute('aria-invalid'), status === 400 ? 'true' : null);
+    assert.equal(await submit.isEnabled(), true);
+    assert.equal(await submit.textContent(), label);
+    assert.equal(await input.isEditable(), true);
     assert.equal(await link.isVisible(), false);
   }
   await input.press('Enter');
